@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><title>Chess</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#302e2b;color:#fff;font-family:system-ui,sans-serif;min-height:100vh}
 .screen{display:none;padding:24px;max-width:960px;margin:auto}.screen.on{display:block}
@@ -28,18 +29,40 @@ button:hover{background:#5a5855}button.sel{background:#81b64c}button.big{backgro
 #hist{height:260px;overflow:auto;font-size:.95rem;background:#1f1d1b;border-radius:6px;padding:8px}
 #hist div{display:grid;grid-template-columns:30px 1fr 1fr;padding:2px 0}#hist span:first-child{color:#888}
 #msg{margin:10px 0;font-weight:700;min-height:24px;color:#81b64c}
+input{background:#262421;color:#fff;border:1px solid #555;border-radius:6px;padding:10px 14px;font-size:1.1rem;text-transform:uppercase;flex:1;min-width:0}
+#lmsg{margin-top:18px;color:#81b64c;font-weight:700;min-height:24px}
+#home{max-width:640px}
+.top{display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px;gap:12px;flex-wrap:wrap}
+.logo{font-size:2rem;font-weight:800}
+.badge{background:#262421;border-radius:10px;padding:8px 16px;display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}
+.badge b{font-size:1.5rem;color:#81b64c}.badge small{color:#999}
+.sec{margin:26px 0 10px;color:#9a9a9a;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.mode,.chip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;padding:14px;border-radius:10px;background:#262421;text-align:left;border:2px solid transparent}
+.mode i{font-style:normal;font-size:1.6rem}.mode small,.chip small{color:#aaa;font-size:.8rem}.chip b{font-size:1.15rem}
+.mode.sel,.chip.sel{background:#2f3a24;border-color:#81b64c}.mode.sel small,.chip.sel small{color:#cfe8b5}
 </style></head><body>
 <div id="home" class="screen on">
- <h1>♟ Chess</h1>
- <h3>Mode</h3>
- <div class="row" id="modes">
-  <button class="mode sel" data-m="pvp">👥 Play vs Player</button>
-  <button class="mode" data-m="easy">🤖 Easy Bot</button>
-  <button class="mode" data-m="med">🧠 Medium Bot</button>
+ <div class="top"><div class="logo">♟ Chess</div><div class="badge" id="badge"></div></div>
+ <div class="sec">Mode</div>
+ <div class="grid" id="modes">
+  <button class="mode sel" data-m="pvp"><i>👥</i><b>Local PvP</b><small>Two players, one screen</small></button>
+  <button class="mode" data-m="easy"><i>🤖</i><b>Easy Bot</b><small>Rated · Bot 600</small></button>
+  <button class="mode" data-m="med"><i>🧠</i><b>Medium Bot</b><small>Rated · Bot 1200</small></button>
+  <button class="mode" data-m="online"><i>🌐</i><b>Online</b><small>Rated · vs a friend</small></button>
  </div>
- <h3>Time control</h3>
- <div class="row" id="times"></div>
+ <div class="sec">Time control</div>
+ <div class="grid" id="times"></div>
  <button class="big" id="start">Play</button>
+</div>
+<div id="lobby" class="screen">
+ <h1>🌐 Play Online</h1>
+ <p style="text-align:center;color:#bbb">Create a game and send the code to a friend, or enter their code to join. The creator plays White and picks the time control on the home screen.</p>
+ <button class="big" id="create">Create game</button>
+ <h3>Or join a friend's game</h3>
+ <div class="row"><input id="code" placeholder="Enter code" maxlength="6"><button id="join">Join</button></div>
+ <div id="lmsg"></div>
+ <button id="lback" style="margin-top:20px">← Back</button>
 </div>
 <div id="gamescr" class="screen"><div id="game">
  <div id="left">
@@ -50,7 +73,7 @@ button:hover{background:#5a5855}button.sel{background:#81b64c}button.big{backgro
  <div id="side">
   <div id="msg"></div><div id="hist"></div>
   <div class="row" style="margin-top:12px">
-   <button id="undo">↩ Undo</button><button id="flip">⇅ Flip</button><button id="restart">⟳ Restart</button><button id="menu">🏠 Menu</button>
+   <button id="undo">↩ Undo</button><button id="resign">🏳 Resign</button><button id="flip">⇅ Flip</button><button id="restart">⟳ Restart</button><button id="menu">🏠 Menu</button>
   </div>
  </div>
 </div></div>
@@ -58,17 +81,25 @@ button:hover{background:#5a5855}button.sel{background:#81b64c}button.big{backgro
 const TC=[["1 min Bullet",60,0],["3 min Blitz",180,0],["5 min Blitz",300,0],["10 min Rapid",600,0],["15 | 10 Rapid",900,10],["30 min Classical",1800,0],["Unlimited",0,0]];
 const G={w:{p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'}};
 const VAL={p:1,n:3,b:3,r:5,q:9,k:0};
+let myColor=null,onlineColor='w',peer,conn;
 let mode='pvp',tc=TC[2],game,flipped=false,sel=null,legal=[],clk,timer,over=false,started=false,botBusy=false;
 const $=id=>document.getElementById(id);
 const times=$('times');
-TC.forEach((t,i)=>{const b=document.createElement('button');b.textContent=t[0];if(i==2)b.className='sel';b.onclick=()=>{[...times.children].forEach(c=>c.className='');b.className='sel';tc=t};times.appendChild(b)});
+TC.forEach((t,i)=>{const b=document.createElement('button');b.className='chip'+(i==2?' sel':'');
+ const m=t[0].match(/^(.*?) (Bullet|Blitz|Rapid|Classical)$/);
+ b.innerHTML='<b>'+(m?m[1]:t[0])+'</b><small>'+(m?m[2]:'No clock')+'</small>';
+ b.onclick=()=>{[...times.children].forEach(c=>c.classList.remove('sel'));b.classList.add('sel');tc=t};times.appendChild(b)});
 $('modes').onclick=e=>{const b=e.target.closest('button');if(!b)return;[...$('modes').children].forEach(c=>c.classList.remove('sel'));b.classList.add('sel');mode=b.dataset.m};
-$('start').onclick=newGame;$('restart').onclick=newGame;
-$('menu').onclick=()=>{clearInterval(timer);$('gamescr').classList.remove('on');$('home').classList.add('on')};
+$('start').onclick=()=>mode=='online'?openLobby():newGame();
+$('restart').onclick=()=>{if(mode!='online'){leave();newGame()}};
+$('resign').onclick=()=>{if(!over&&confirm('Resign this game?'))resign()};
+$('create').onclick=()=>createRoom();$('join').onclick=()=>joinRoom();$('lback').onclick=()=>lobbyBack();
+$('menu').onclick=()=>{leave();closeNet();clearInterval(timer);$('gamescr').classList.remove('on');$('home').classList.add('on')};
 $('flip').onclick=()=>{flipped=!flipped;render()};
-$('undo').onclick=()=>{if(botBusy)return;game.undo();if(mode!='pvp'&&game.turn()=='b')game.undo();over=false;sel=null;legal=[];$('msg').textContent='';render()};
+$('undo').onclick=()=>{if(botBusy||mode!='pvp')return;game.undo();if((mode=='easy'||mode=='med')&&game.turn()=='b')game.undo();over=false;sel=null;legal=[];$('msg').textContent='';render()};
 function newGame(){
- game=new Chess();over=false;started=false;sel=null;legal=[];flipped=false;botBusy=false;
+ game=new Chess();over=false;started=false;sel=null;legal=[];myColor=mode=='online'?onlineColor:(mode=='pvp'?null:'w');flipped=myColor=='b';botBusy=false;recorded=false;
+ $('undo').style.display=mode=='pvp'?'':'none';$('resign').style.display=mode=='pvp'?'none':'';
  clk={w:tc[1]*1000,b:tc[1]*1000};
  $('home').classList.remove('on');$('gamescr').classList.add('on');$('msg').textContent='';
  clearInterval(timer);timer=setInterval(tick,100);render();
@@ -76,7 +107,7 @@ function newGame(){
 function tick(){
  if(over||!started||!tc[1])return;
  const t=game.turn();clk[t]-=100;
- if(clk[t]<=0){clk[t]=0;over=true;$('msg').textContent=(t=='w'?'Black':'White')+' wins on time';}
+ if(clk[t]<=0){clk[t]=0;over=true;$('msg').textContent=(t=='w'?'Black':'White')+' wins on time';finish(t=='w'?'b':'w')}
  renderClocks();
 }
 function fmt(ms){if(!tc[1])return '∞';const s=Math.ceil(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
@@ -116,19 +147,20 @@ function render(){
  const top=flipped?'w':'b',bot=flipped?'b':'w';
  $('capT').innerHTML=show(top);$('capB').innerHTML=show(bot);
  const nm={w:'White',b:'Black'};
- $('nameT').textContent=nm[top]+(mode!='pvp'&&top=='b'?' (Bot)':'');$('nameB').textContent=nm[bot]+(mode!='pvp'&&bot=='b'?' (Bot)':'');
+ const isBot=mode=='easy'||mode=='med';
+ $('nameT').textContent=nm[top]+(isBot&&top=='b'?' (Bot)':'')+(mode=='online'&&top!=myColor?' (Opponent)':'');$('nameB').textContent=nm[bot]+(isBot&&bot=='b'?' (Bot)':'')+(mode=='online'&&bot==myColor?' (You)':'');
  // status
  if(!over){
-  if(game.in_checkmate()){over=true;$('msg').textContent='Checkmate — '+(game.turn()=='w'?'Black':'White')+' wins!'}
-  else if(game.in_stalemate()){over=true;$('msg').textContent='Stalemate — draw'}
-  else if(game.in_draw()){over=true;$('msg').textContent='Draw'}
+  if(game.in_checkmate()){over=true;$('msg').textContent='Checkmate — '+(game.turn()=='w'?'Black':'White')+' wins!';finish(game.turn()=='w'?'b':'w')}
+  else if(game.in_stalemate()){over=true;$('msg').textContent='Stalemate — draw';finish('d')}
+  else if(game.in_draw()){over=true;$('msg').textContent='Draw';finish('d')}
   else $('msg').textContent=(game.in_check()?'Check! ':'')+nm[game.turn()]+' to move';
  }
  renderClocks();
 }
 function select(name){
  const p=game.get(name);
- if(over||botBusy||!p||p.color!=game.turn()||(mode!='pvp'&&p.color=='b')){sel=null;legal=[];return false}
+ if(over||botBusy||!p||p.color!=game.turn()||(myColor&&p.color!=myColor)){sel=null;legal=[];return false}
  sel=name;legal=game.moves({square:name,verbose:true});return true;
 }
 function click(name){
@@ -137,12 +169,14 @@ function click(name){
  if(!select(name)){sel=null;legal=[]}
  render();
 }
-function play(from,to){
+function play(from,to,remote){
  const mover=game.turn();
+ if(!game.moves({verbose:true}).some(m=>m.from==from&&m.to==to))return;
  game.move({from,to,promotion:'q'});
+ if(mode=='online'&&!remote&&conn&&conn.open)conn.send({t:'move',from,to});
  started=true;if(tc[2])clk[mover]+=tc[2]*1000;
  sel=null;legal=[];render();
- if(!over&&mode!='pvp'&&game.turn()=='b'){botBusy=true;setTimeout(bot,450)}
+ if(!over&&(mode=='easy'||mode=='med')&&game.turn()=='b'){botBusy=true;setTimeout(bot,450)}
 }
 function bot(){
  if(over){botBusy=false;return}
@@ -165,4 +199,62 @@ function bot(){
  }
  botBusy=false;play(m.from,m.to);
 }
+// ---------- Elo ----------
+const BOT_ELO={easy:600,med:1200};
+let oppElo=800,recorded=false;
+function loadProf(){try{const p=JSON.parse(localStorage.getItem('chessProfile'));if(p&&p.elo)return p}catch(e){}return{elo:800,w:0,l:0,d:0,n:0}}
+let prof=loadProf();
+function saveProf(){try{localStorage.setItem('chessProfile',JSON.stringify(prof))}catch(e){}}
+function showBadge(){$('badge').innerHTML='<span><b>'+Math.round(prof.elo)+'</b> Elo</span><small>'+prof.w+'W · '+prof.l+'L · '+prof.d+'D</small>'}
+function rated(){return mode!='pvp'}
+function finish(winner){
+ if(recorded||!rated())return;recorded=true;
+ const opp=mode=='online'?oppElo:BOT_ELO[mode];
+ const s=winner=='d'?0.5:(winner==myColor?1:0);
+ const k=prof.n<10?40:24;
+ const delta=Math.round(k*(s-1/(1+Math.pow(10,(opp-prof.elo)/400))));
+ prof.elo=Math.max(100,prof.elo+delta);prof.n++;
+ if(s==1)prof.w++;else if(s==0)prof.l++;else prof.d++;
+ saveProf();showBadge();
+ $('msg').textContent+=' ('+(delta>=0?'+':'')+delta+' Elo → '+Math.round(prof.elo)+')';
+}
+function resign(){
+ if(over||!rated())return;over=true;
+ if(mode=='online'&&conn&&conn.open)conn.send({t:'resign'});
+ $('msg').textContent='You resigned';finish(myColor=='w'?'b':'w');renderClocks();
+}
+function leave(){if(game&&!over&&rated()&&game.history().length>0)resign()}
+showBadge();
+// ---------- Online (peer-to-peer via PeerJS) ----------
+const PFX='chessgame-';
+function openLobby(){$('home').classList.remove('on');$('lobby').classList.add('on');$('lmsg').textContent='';}
+function lobbyBack(){closeNet();$('lobby').classList.remove('on');$('home').classList.add('on')}
+function closeNet(){try{if(conn)conn.close();if(peer)peer.destroy()}catch(e){}conn=null;peer=null}
+function noLib(){if(typeof Peer=='undefined'){$('lmsg').textContent='Could not load the online library. Check your internet connection.';return true}return false}
+function createRoom(){
+ if(noLib())return;closeNet();
+ const code=Math.random().toString(36).slice(2,8).toUpperCase();
+ peer=new Peer(PFX+code);
+ peer.on('open',()=>{$('lmsg').textContent='Your code: '+code+' — send it to your friend and wait for them to join…'});
+ peer.on('connection',c=>{conn=c;wire(c);c.on('open',()=>{onlineColor='w';c.send({t:'start',tc:tc,elo:prof.elo});startOnline()})});
+ peer.on('error',e=>{$('lmsg').textContent='Connection error: '+e.type});
+}
+function joinRoom(){
+ if(noLib())return;
+ const code=$('code').value.trim().toUpperCase();if(!code){$('lmsg').textContent='Enter a code first';return}
+ closeNet();$('lmsg').textContent='Connecting…';
+ peer=new Peer();
+ peer.on('open',()=>{conn=peer.connect(PFX+code,{reliable:true});wire(conn)});
+ peer.on('error',e=>{$('lmsg').textContent=e.type=='peer-unavailable'?'No game found with that code':'Connection error: '+e.type});
+}
+function wire(c){
+ c.on('data',d=>{
+  if(d.t=='start'){tc=d.tc;oppElo=d.elo||800;c.send({t:'elo',elo:prof.elo});onlineColor='b';startOnline()}
+  else if(d.t=='elo')oppElo=d.elo||800;
+  else if(d.t=='resign'&&game&&!over){over=true;$('msg').textContent='Opponent resigned';finish(myColor);renderClocks()}
+  else if(d.t=='move'&&game&&!over&&game.turn()!=myColor)play(d.from,d.to,true);
+ });
+ c.on('close',()=>{if(game&&!over){over=true;$('msg').textContent='Opponent disconnected';if(game.history().length>=2)finish(myColor)}});
+}
+function startOnline(){mode='online';newGame();$('lobby').classList.remove('on')}
 </script></body></html>
